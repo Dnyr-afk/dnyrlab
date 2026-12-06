@@ -109,6 +109,7 @@ private fun DnyrLabApp(context: Context) {
                 NavigationBarItem(selected = page == 1, onClick = { page = 1 }, icon = { Icon(Icons.Default.MonitorHeart, null) }, label = { Text("التشخيص") })
                 NavigationBarItem(selected = page == 2, onClick = { page = 2 }, icon = { Icon(Icons.Default.Build, null) }, label = { Text("الأدوات") })
                 NavigationBarItem(selected = page == 3, onClick = { page = 3 }, icon = { Icon(Icons.Default.MenuBook, null) }, label = { Text("الدليل") })
+                NavigationBarItem(selected = page == 4, onClick = { page = 4 }, icon = { Icon(Icons.Default.PhoneAndroid, null) }, label = { Text("إنقاذ الشاشة") })
             }
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -123,7 +124,8 @@ private fun DnyrLabApp(context: Context) {
                     0 -> HomePage(data)
                     1 -> DiagnosticsPage(data)
                     2 -> ToolsPage(context)
-                    else -> GuidePage()
+                    3 -> GuidePage()
+                    else -> BrokenScreenPage(context)
                 }
                 Text("DnyrLab 1.0 • يعمل محليًا ولا يرسل بياناتك", color = Color.Gray, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
@@ -192,6 +194,45 @@ private fun GuidePage() {
     GuideCard("الشاشة مكسورة", "إذا كانت الشاشة لا تعرض شيئًا، استخدم فقط طرق الاسترداد الرسمية المدعومة من الشركة أو مركز صيانة موثوق. قد لا يعمل USB debugging إذا لم يكن مفعّلًا ومصرحًا به مسبقًا.")
     GuideCard("قبل التفليش أو إعادة الضبط", "خذ نسخة احتياطية، تحقق من رقم الطراز والمنطقة وإصدار البرنامج، واشحن الهاتف. ملف firmware غير المطابق قد يعطل الجهاز. لا توجد أداة آمنة تضمن تفليش كل الأجهزة.")
     GuideCard("الخصوصية والأمان", "لا تشارك رمز القفل أو كلمة مرور Google مع أي شخص. لا يمكن لهذا التطبيق تجاوز قفل الشاشة أو FRP أو استخراج بيانات محمية.")
+}
+
+
+@Composable
+private fun BrokenScreenPage(context: Context) {
+    val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
+    val connected = usbManager.deviceList.values.toList()
+    SectionTitle("إنقاذ الهاتف ذو الشاشة المكسورة")
+    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
+        Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text("ابدأ بالأكثر أمانًا", color = Mint, fontWeight = FontWeight.Bold)
+            Text("هذه الأداة ترشدك وتفحص ملحقات USB المتصلة بهذا الهاتف. لا تستطيع وحدها فتح قفل الهاتف الآخر أو التحكم فيه عن بُعد.", color = Color.White)
+            Text("أولًا: لا تعمل إعادة ضبط مصنع، ولا تفليش، ولا تمسح بيانات الهاتف قبل محاولة النسخ الاحتياطي.", color = Color(0xFFFFC36B))
+        }
+    }
+    SectionTitle("1. هل الهاتف المكسور يعمل؟")
+    GuideCard("الشاشة سوداء والهاتف يهتز أو يرن", "اشحنه 20–30 دقيقة، واتصل به من هاتف آخر. إذا كان يعمل، جرّب ماوس USB عبر محول OTG مناسب للهاتف المكسور نفسه. قد تحتاج شاشة خارجية فقط إذا كان طراز الهاتف يدعم إخراج الفيديو عبر USB-C؛ كثير من الهواتف لا تدعم ذلك.")
+    GuideCard("الصورة ظاهرة لكن اللمس لا يعمل", "وصّل ماوس USB بمحول OTG بالهاتف المكسور، وليس بهذا الهاتف. استخدم المؤشر لإدخال رمز القفل بنفسك ثم انسخ ملفاتك إلى سحابة أو كمبيوتر موثوق.")
+    GuideCard("اللمس يعمل لكن الشاشة لا تعرض صورة", "لا تدخل رمز القفل عشوائيًا. قد تنجح شاشة خارجية أو إصلاح مؤقت للشاشة حسب طراز الهاتف ودعمه. USB debugging لا يمكن تفعيله من التطبيق إذا لم يكن مفعّلًا ومصرحًا به من قبل.")
+    SectionTitle("2. فحص USB على هذا الهاتف")
+    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(if (connected.isEmpty()) "لم يتم اكتشاف ملحق USB حاليًا" else "تم اكتشاف " + connected.size + " جهاز USB", color = Mint, fontWeight = FontWeight.Bold)
+            if (connected.isEmpty()) {
+                Text("وصّل ماوس أو كيبورد أو ملحق USB عبر محول OTG بهذا الهاتف ثم أعد فتح الصفحة. كابل USB-C إلى USB-C وحده لا يضمن أن أحد الهاتفين سيعمل كمضيف USB.", color = Muted)
+            } else {
+                connected.forEach { device ->
+                    Text("USB " + device.deviceName + " • Vendor " + device.vendorId + " • Product " + device.productId, color = Muted)
+                }
+            }
+        }
+    }
+    SectionTitle("3. أدوات الاسترداد المسموح بها")
+    ToolButton(Icons.Default.DeveloperMode, "خيارات المطور", "تحقق من إعدادات USB debugging إذا كان الهاتف قابلًا للاستخدام") { launch(context, Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) }
+    ToolButton(Icons.Default.Accessibility, "إعدادات إمكانية الوصول", "مفيدة فقط إذا أمكن رؤية الشاشة والتفاعل معها") { launch(context, Settings.ACTION_ACCESSIBILITY_SETTINGS) }
+    ToolButton(Icons.Default.Settings, "إعدادات النظام", "راجع خيارات الاتصال والعرض المدعومة في الهاتف") { launch(context, Settings.ACTION_SETTINGS) }
+    GuideCard("مهم بخصوص ADB", "يمكن استخدام ADB فقط إذا كان تصحيح USB مفعّلًا مسبقًا وتم قبول مفتاح الكمبيوتر على الهاتف. هذا التطبيق لا يتجاوز القفل ولا ينشئ موافقة ADB نيابةً عنك.")
+    GuideCard("مهم بخصوص التوصيل بين هاتفين", "غالبًا ستحتاج محول OTG مناسبًا موصولًا بالهاتف المكسور لتوصيل الماوس. توصيل الهاتفين بكابل Type-C إلى Type-C قد لا يتيح التحكم، وقد يشحن أحدهما الآخر فقط. لا توصل شاحنًا ومحولًا غير معروفين معًا.")
+    GuideCard("لو البيانات مهمة جدًا", "إذا الهاتف لا يعرض صورة ولا يستجيب للمس ولا يوجد ADB مفعّل مسبقًا، فالخيار الآمن هو إصلاح الشاشة مؤقتًا لدى فني موثوق مع طلب عدم عمل فورمات أو تغيير اللوحة الأم.")
 }
 
 @Composable
