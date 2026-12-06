@@ -2,11 +2,16 @@ package com.dnyrlab
 
 import android.app.ActivityManager
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.usb.UsbManager
+import android.net.ConnectivityManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.StatFs
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -15,12 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BatteryFull
-import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.Usb
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,118 +31,242 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 
+private val Ink = Color(0xFF090E1A)
+private val Panel = Color(0xFF151F32)
+private val Mint = Color(0xFF63E0C6)
+private val Muted = Color(0xFFB7C2D3)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { DnyrLabScreen(this) }
+        setContent { DnyrLabApp(this) }
     }
 }
 
-private data class DeviceSnapshot(
-    val model: String,
-    val android: String,
-    val battery: String,
-    val storage: String,
-    val memory: String,
-    val usb: String
+private data class DeviceReport(
+    val manufacturer: String, val model: String, val device: String,
+    val android: String, val sdk: String, val securityPatch: String,
+    val battery: String, val batteryTemp: String, val batteryVoltage: String,
+    val batteryStatus: String, val storageFree: String, val storageTotal: String,
+    val ramFree: String, val ramTotal: String, val usb: String, val network: String,
+    val isLowStorage: Boolean, val isLowMemory: Boolean
 )
 
-private fun readSnapshot(context: Context): DeviceSnapshot {
+private fun gb(bytes: Long): String = String.format(Locale.US, "%.2f GB", bytes / 1073741824.0)
+
+private fun report(context: Context): DeviceReport {
     val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-    val battery = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-    val stat = StatFs(android.os.Environment.getDataDirectory().path)
-    val totalStorage = stat.totalBytes / (1024.0 * 1024 * 1024)
-    val freeStorage = stat.availableBytes / (1024.0 * 1024 * 1024)
-    val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-    val memoryInfo = ActivityManager.MemoryInfo()
-    activityManager.getMemoryInfo(memoryInfo)
-    val totalRam = memoryInfo.totalMem / (1024.0 * 1024 * 1024)
-    val freeRam = memoryInfo.availMem / (1024.0 * 1024 * 1024)
+    val level = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+    val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+    val temp = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
+    val voltage = batteryIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1) ?: -1
+    val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+    val statusText = when (status) {
+        BatteryManager.BATTERY_STATUS_CHARGING -> "قيد الشحن"
+        BatteryManager.BATTERY_STATUS_FULL -> "ممتلئة"
+        BatteryManager.BATTERY_STATUS_DISCHARGING -> "تعمل على البطارية"
+        BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "غير قيد الشحن"
+        else -> "غير معروف"
+    }
+    val stat = StatFs(Environment.getDataDirectory().path)
+    val free = stat.availableBytes
+    val total = stat.totalBytes
+    val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+    val mi = ActivityManager.MemoryInfo()
+    am.getMemoryInfo(mi)
     val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
     val usbCount = usbManager.deviceList.size
-
-    return DeviceSnapshot(
-        model = "${Build.MANUFACTURER} ${Build.MODEL}",
-        android = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
-        battery = if (battery >= 0) "$battery%" else "غير متاح",
-        storage = String.format(Locale.US, "%.1f / %.1f GB متاح", freeStorage, totalStorage),
-        memory = String.format(Locale.US, "%.1f / %.1f GB متاح", freeRam, totalRam),
-        usb = if (usbCount == 0) "لا توجد أجهزة USB متصلة" else "$usbCount جهاز USB متصل"
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    @Suppress("DEPRECATION")
+    val network = cm.activeNetworkInfo
+    val networkText = when {
+        network == null || !network.isConnected -> "غير متصل بالإنترنت"
+        network.type == ConnectivityManager.TYPE_WIFI -> "متصل عبر Wi‑Fi"
+        network.type == ConnectivityManager.TYPE_MOBILE -> "متصل عبر بيانات الهاتف"
+        else -> "متصل"
+    }
+    return DeviceReport(
+        Build.MANUFACTURER.orEmpty(), Build.MODEL.orEmpty(), Build.DEVICE.orEmpty(),
+        Build.VERSION.RELEASE ?: "غير معروف", Build.VERSION.SDK_INT.toString(),
+        if (Build.VERSION.SDK_INT >= 23) Build.VERSION.SECURITY_PATCH else "غير متاح",
+        if (level >= 0) "$level%" else "غير متاح",
+        if (temp >= 0) String.format(Locale.US, "%.1f °C", temp / 10.0) else "غير متاح",
+        if (voltage >= 0) "$voltage mV" else "غير متاح", statusText,
+        gb(free), gb(total), gb(mi.availMem), gb(mi.totalMem),
+        if (usbCount == 0) "لا يوجد جهاز USB مكتشف" else "$usbCount جهاز USB مكتشف",
+        networkText, free < 2L * 1024 * 1024 * 1024, mi.lowMemory
     )
 }
 
 @Composable
-private fun DnyrLabScreen(context: Context) {
-    var snapshot by remember { mutableStateOf(readSnapshot(context)) }
-    val bg = Color(0xFF0B1020)
-    val panel = Color(0xFF151E32)
-    val accent = Color(0xFF61D6C5)
-
-    MaterialTheme(colorScheme = darkColorScheme(
-        primary = accent,
-        background = bg,
-        surface = panel,
-        onBackground = Color.White,
-        onSurface = Color.White
-    )) {
-        Column(
-            modifier = Modifier.fillMaxSize().background(bg).verticalScroll(rememberScrollState()).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("DnyrLab", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, color = accent)
-                Text("مركز أدوات وتشخيص الهاتف", color = Color.LightGray)
+private fun DnyrLabApp(context: Context) {
+    var data by remember { mutableStateOf(report(context)) }
+    var page by remember { mutableStateOf(0) }
+    MaterialTheme(colorScheme = darkColorScheme(primary = Mint, background = Ink, surface = Panel, onSurface = Color.White)) {
+        Scaffold(containerColor = Ink, bottomBar = {
+            NavigationBar(containerColor = Panel, contentColor = Mint) {
+                NavigationBarItem(selected = page == 0, onClick = { page = 0 }, icon = { Icon(Icons.Default.Dashboard, null) }, label = { Text("الرئيسية") })
+                NavigationBarItem(selected = page == 1, onClick = { page = 1 }, icon = { Icon(Icons.Default.MonitorHeart, null) }, label = { Text("التشخيص") })
+                NavigationBarItem(selected = page == 2, onClick = { page = 2 }, icon = { Icon(Icons.Default.Build, null) }, label = { Text("الأدوات") })
+                NavigationBarItem(selected = page == 3, onClick = { page = 3 }, icon = { Icon(Icons.Default.MenuBook, null) }, label = { Text("الدليل") })
             }
-            Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(22.dp)) {
-                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("جهازك الحالي", style = MaterialTheme.typography.titleMedium, color = accent)
-                    Text(snapshot.model, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(snapshot.android, color = Color.LightGray)
-                }
-            }
-            Text("حالة الجهاز", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            InfoCard(Icons.Default.BatteryFull, "البطارية", snapshot.battery, panel)
-            InfoCard(Icons.Default.Storage, "التخزين الداخلي", snapshot.storage, panel)
-            InfoCard(Icons.Default.Memory, "الذاكرة العشوائية", snapshot.memory, panel)
-            InfoCard(Icons.Default.Usb, "USB / OTG", snapshot.usb, panel)
-            Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(20.dp)) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Build, contentDescription = null, tint = accent)
-                        Spacer(Modifier.width(10.dp))
-                        Text("مركز الصيانة", fontWeight = FontWeight.Bold)
+        }) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text("DnyrLab", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, color = Mint)
+                        Text("مختبر الهاتف • أدوات محلية دون حساب", color = Muted, style = MaterialTheme.typography.bodySmall)
                     }
-                    Text("تشخيص أساسي يعمل دون إنترنت. أدوات ADB والتفليش المتقدمة تحتاج صلاحيات واتصالًا مدعومًا، ولا يمكن لتطبيق عادي تجاوز حماية الجهاز.", color = Color.LightGray)
+                    IconButton(onClick = { data = report(context) }) { Icon(Icons.Default.Refresh, "تحديث", tint = Mint) }
                 }
-            }
-            Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(20.dp)) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Info, contentDescription = null, tint = accent)
-                        Spacer(Modifier.width(10.dp))
-                        Text("مكتبة المساعدة", fontWeight = FontWeight.Bold)
-                    }
-                    Text("• فحص التخزين والذاكرة\n• معرفة إصدار أندرويد\n• اكتشاف أجهزة USB المتصلة\n• إرشادات آمنة لاستكشاف الأعطال", color = Color.LightGray)
+                when (page) {
+                    0 -> HomePage(data)
+                    1 -> DiagnosticsPage(data)
+                    2 -> ToolsPage(context)
+                    else -> GuidePage()
                 }
+                Text("DnyrLab 1.0 • يعمل محليًا ولا يرسل بياناتك", color = Color.Gray, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
-            OutlinedButton(onClick = { snapshot = readSnapshot(context) }, modifier = Modifier.fillMaxWidth()) {
-                Text("تحديث بيانات الجهاز")
-            }
-            Text("DnyrLab • الإصدار 0.1.0", color = Color.Gray, modifier = Modifier.align(Alignment.CenterHorizontally))
         }
     }
 }
 
 @Composable
-private fun InfoCard(icon: ImageVector, title: String, value: String, panel: Color) {
-    Card(colors = CardDefaults.cardColors(containerColor = panel), shape = RoundedCornerShape(18.dp)) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, tint = Color(0xFF61D6C5), modifier = Modifier.size(28.dp))
-            Spacer(Modifier.width(14.dp))
-            Column {
-                Text(title, fontWeight = FontWeight.Bold)
-                Text(value, color = Color.LightGray, style = MaterialTheme.typography.bodyMedium)
+private fun HomePage(d: DeviceReport) {
+    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(24.dp)) {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text("جهازك الحالي", color = Mint, fontWeight = FontWeight.Bold)
+            Text("${d.manufacturer} ${d.model}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Android ${d.android} • API ${d.sdk}", color = Muted)
+            Text("رقعة الأمان: ${d.securityPatch}", color = Muted)
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        MetricCard("البطارية", d.battery, Icons.Default.BatteryFull, Modifier.weight(1f))
+        MetricCard("المساحة الحرة", d.storageFree, Icons.Default.Storage, Modifier.weight(1f))
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        MetricCard("RAM المتاحة", d.ramFree, Icons.Default.Memory, Modifier.weight(1f))
+        MetricCard("الاتصال", d.network, Icons.Default.Wifi, Modifier.weight(1f))
+    }
+    SectionTitle("ملخص سريع")
+    StatusCard(if (d.isLowStorage) "المساحة منخفضة" else "المساحة تبدو جيدة", if (d.isLowStorage) "حرر مساحة من إعدادات التخزين بعد مراجعة ملفاتك." else "لا توجد إشارة لانخفاض شديد في مساحة التخزين.", !d.isLowStorage)
+    StatusCard(if (d.isLowMemory) "الذاكرة تحت ضغط" else "الذاكرة مستقرة", if (d.isLowMemory) "أغلق التطبيقات الثقيلة التي لا تستخدمها." else "النظام لا يبلغ حاليًا عن حالة ذاكرة منخفضة.", !d.isLowMemory)
+}
+
+@Composable
+private fun DiagnosticsPage(d: DeviceReport) {
+    SectionTitle("تقرير الجهاز")
+    InfoRow(Icons.Default.BatteryFull, "مستوى البطارية", d.battery)
+    InfoRow(Icons.Default.Thermostat, "حرارة البطارية", d.batteryTemp)
+    InfoRow(Icons.Default.Bolt, "جهد البطارية", d.batteryVoltage)
+    InfoRow(Icons.Default.Power, "حالة الطاقة", d.batteryStatus)
+    InfoRow(Icons.Default.Storage, "التخزين المتاح / الإجمالي", "${d.storageFree} / ${d.storageTotal}")
+    InfoRow(Icons.Default.Memory, "RAM المتاحة / الإجمالية", "${d.ramFree} / ${d.ramTotal}")
+    InfoRow(Icons.Default.Usb, "USB و OTG", d.usb)
+    InfoRow(Icons.Default.Wifi, "الشبكة", d.network)
+    InfoRow(Icons.Default.PhoneAndroid, "اسم الجهاز", d.device)
+    InfoRow(Icons.Default.Security, "تصحيح الأمان", d.securityPatch)
+    Text("ملاحظة: أندرويد لا يتيح للتطبيق العادي قراءة صحة البطارية الفعلية أو عدد دورات الشحن على كل الأجهزة. الحرارة والجهد قراءات لحظية وليست حكمًا على سلامة البطارية.", color = Muted, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun ToolsPage(context: Context) {
+    SectionTitle("اختصارات إعدادات النظام")
+    ToolButton(Icons.Default.Settings, "إعدادات الجهاز", "فتح إعدادات أندرويد") { launch(context, Settings.ACTION_SETTINGS) }
+    ToolButton(Icons.Default.BatterySaver, "البطارية", "مراجعة استهلاك الطاقة") { launch(context, Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS).action ?: Settings.ACTION_SETTINGS) }
+    ToolButton(Icons.Default.Storage, "التخزين", "إدارة الملفات والمساحة") { launch(context, Settings.ACTION_INTERNAL_STORAGE_SETTINGS) }
+    ToolButton(Icons.Default.Apps, "التطبيقات", "إدارة التطبيقات والأذونات") { launch(context, Settings.ACTION_APPLICATION_SETTINGS) }
+    ToolButton(Icons.Default.Wifi, "إعدادات الشبكة", "Wi‑Fi والاتصالات") { launch(context, Settings.ACTION_WIRELESS_SETTINGS) }
+    ToolButton(Icons.Default.Info, "معلومات الهاتف", "عرض معلومات النظام") { launch(context, Settings.ACTION_DEVICE_INFO_SETTINGS) }
+    ToolButton(Icons.Default.DeveloperMode, "خيارات المطور", "قد لا تكون متاحة قبل تفعيلها يدويًا") { launch(context, Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) }
+    Text("هذه الاختصارات تفتح صفحات النظام الرسمية. التطبيق لا يغير إعدادات حساسة من تلقاء نفسه.", color = Muted, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun GuidePage() {
+    SectionTitle("دليل صيانة آمن")
+    GuideCard("الهاتف بطيء", "أعد تشغيل الهاتف، حدّث التطبيقات، اترك مساحة فارغة، وراجع استهلاك البطارية والذاكرة. تجنب تطبيقات تنظيف RAM التي تعد بتحسينات سحرية.")
+    GuideCard("البطارية تسخن", "أوقف الألعاب والشحن السريع مؤقتًا، افصل الشاحن إذا ارتفعت الحرارة بشدة، ولا تضع الهاتف في الثلاجة. إذا انتفخت البطارية أو ظهرت رائحة أو تلف، أوقف استخدامه واطلب فنيًا.")
+    GuideCard("USB أو OTG لا يعمل", "جرّب كابل بيانات يدعم نقل البيانات، افحص اتجاه التوصيل، واستخدم محول OTG مناسبًا. بعض الهواتف لا تدعم كل الملحقات أو تحتاج طاقة إضافية.")
+    GuideCard("الشاشة مكسورة", "إذا كانت الشاشة لا تعرض شيئًا، استخدم فقط طرق الاسترداد الرسمية المدعومة من الشركة أو مركز صيانة موثوق. قد لا يعمل USB debugging إذا لم يكن مفعّلًا ومصرحًا به مسبقًا.")
+    GuideCard("قبل التفليش أو إعادة الضبط", "خذ نسخة احتياطية، تحقق من رقم الطراز والمنطقة وإصدار البرنامج، واشحن الهاتف. ملف firmware غير المطابق قد يعطل الجهاز. لا توجد أداة آمنة تضمن تفليش كل الأجهزة.")
+    GuideCard("الخصوصية والأمان", "لا تشارك رمز القفل أو كلمة مرور Google مع أي شخص. لا يمكن لهذا التطبيق تجاوز قفل الشاشة أو FRP أو استخراج بيانات محمية.")
+}
+
+@Composable
+private fun MetricCard(title: String, value: String, icon: ImageVector, modifier: Modifier = Modifier) {
+    Card(modifier, colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Icon(icon, null, tint = Mint)
+            Text(title, color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text(value, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+        }
+    }
+}
+
+@Composable
+private fun InfoRow(icon: ImageVector, title: String, value: String) {
+    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+        Row(Modifier.fillMaxWidth().padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = Mint, modifier = Modifier.size(25.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.SemiBold)
+                Text(value, color = Muted, style = MaterialTheme.typography.bodyMedium)
             }
         }
+    }
+}
+
+@Composable
+private fun StatusCard(title: String, body: String, good: Boolean) {
+    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+        Row(Modifier.fillMaxWidth().padding(15.dp), verticalAlignment = Alignment.Top) {
+            Icon(if (good) Icons.Default.CheckCircle else Icons.Default.Warning, null, tint = if (good) Mint else Color(0xFFFFC36B))
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(title, fontWeight = FontWeight.Bold)
+                Text(body, color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolButton(icon: ImageVector, title: String, subtitle: String, action: () -> Unit) {
+    Card(onClick = action, colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = Mint, modifier = Modifier.size(27.dp))
+            Spacer(Modifier.width(13.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.Bold)
+                Text(subtitle, color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
+            Icon(Icons.Default.ChevronRight, null, tint = Muted)
+        }
+    }
+}
+
+@Composable
+private fun GuideCard(title: String, body: String) {
+    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, color = Mint, fontWeight = FontWeight.Bold)
+            Text(body, color = Muted, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White)
+}
+
+private fun launch(context: Context, action: String) {
+    try {
+        context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: Exception) {
+        context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
