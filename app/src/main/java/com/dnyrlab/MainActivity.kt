@@ -100,7 +100,32 @@ private fun report(context: Context): DeviceReport {
 
 @Composable
 private fun DnyrLabApp(context: Context) {
-    var data by remember { mutableStateOf(report(context)) }
+    var data by remember {
+        mutableStateOf(
+            runCatching { report(context) }.getOrElse {
+                DeviceReport(
+                    manufacturer = Build.MANUFACTURER.orEmpty(),
+                    model = Build.MODEL.orEmpty(),
+                    device = Build.DEVICE.orEmpty(),
+                    android = Build.VERSION.RELEASE ?: "غير معروف",
+                    sdk = Build.VERSION.SDK_INT.toString(),
+                    securityPatch = "غير متاح",
+                    battery = "غير متاح",
+                    batteryTemp = "غير متاح",
+                    batteryVoltage = "غير متاح",
+                    batteryStatus = "غير متاح",
+                    storageFree = "غير متاح",
+                    storageTotal = "غير متاح",
+                    ramFree = "غير متاح",
+                    ramTotal = "غير متاح",
+                    usb = "تعذر الفحص",
+                    network = "غير متاح",
+                    isLowStorage = false,
+                    isLowMemory = false
+                )
+            }
+        )
+    }
     var page by remember { mutableStateOf(0) }
     MaterialTheme(colorScheme = darkColorScheme(primary = Mint, background = Ink, surface = Panel, onSurface = Color.White)) {
         Scaffold(containerColor = Ink, bottomBar = {
