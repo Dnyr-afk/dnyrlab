@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.dnyrlab"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.dnyrlab"
