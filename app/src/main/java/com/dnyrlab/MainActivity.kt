@@ -31,7 +31,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ernest.ascrcpy.adb.DefaultAdbClient
 import ernest.ascrcpy.adb.transport.UsbAdbTransport
-import ernest.ascrcpy.adb.crypto.FileAdbKeyProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -267,7 +266,7 @@ private fun BrokenScreenPage(context: Context) {
                 }
                 scope.launch {
                     adbStatus = "تم منح إذن USB. جارٍ بدء مصافحة ADB..."
-                    val client = DefaultAdbClient(FileAdbKeyProvider.create(appContext), usbManager = usbManager)
+                    val client = DefaultAdbClient.factory(appContext).create()
                     try {
                         val result = withContext(Dispatchers.IO) {
                             client.connectUsb(device)
