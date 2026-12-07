@@ -2,13 +2,18 @@ package com.dnyrlab
 
 import android.app.ActivityManager
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.app.PendingIntent
+import android.hardware.usb.UsbDevice
 import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbManager
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.provider.Settings
@@ -23,6 +28,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import ernest.ascrcpy.adb.DefaultAdbClient
+import ernest.ascrcpy.adb.transport.UsbAdbTransport
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -236,54 +247,117 @@ private fun GuidePage() {
 
 @Composable
 private fun BrokenScreenPage(context: Context) {
-    val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
-    val hostSupported = remember { context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_USB_HOST) }
+    val appContext = context.applicationContext
+    val usbManager = appContext.getSystemService(Context.USB_SERVICE) as UsbManager
+    val hostSupported = remember { appContext.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_USB_HOST) }
     var scanVersion by remember { mutableIntStateOf(0) }
     val connected = remember(scanVersion) { usbManager.deviceList.values.toList() }
+    var adbStatus by remember { mutableStateOf("لم يبدأ اختبار ADB بعد.") }
+    var pendingDevice by remember { mutableStateOf<UsbDevice?>(null) }
+    val scope = rememberCoroutineScope()
+    val permissionAction = "com.dnyrlab.USB_ADB_PERMISSION"
+
+    DisposableEffect(appContext) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action != permissionAction) return
+                val device = pendingDevice ?: return
+                val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                if (!granted) {
+                    adbStatus = "لم تمنح إذن USB. لم يتم الاتصال."
+                    return
+                }
+                scope.launch {
+                    adbStatus = "تم منح إذن USB. جارٍ بدء مصافحة ADB..."
+                    val client = DefaultAdbClient.factory(appContext).create()
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            client.connectUsb(device)
+                            client.shell("getprop ro.product.model").text().trim()
+                        }
+                        adbStatus = if (result.isNotBlank()) "اتصال ADB ناجح. الجهاز يعرّف نفسه باسم: $result" else "تم اتصال ADB، لكن اسم الجهاز لم يصل."
+                    } catch (error: Throwable) {
+                        adbStatus = "فشل اتصال ADB: ${error.message ?: "خطأ غير معروف"}. قد يحتاج الهاتف إلى تفعيل USB debugging والموافقة على RSA من شاشته."
+                    } finally {
+                        client.close()
+                        pendingDevice = null
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter(permissionAction)
+        if (Build.VERSION.SDK_INT >= 33) appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else @Suppress("DEPRECATION") appContext.registerReceiver(receiver, filter)
+        onDispose { runCatching { appContext.unregisterReceiver(receiver) } }
+    }
+
+    val adbDevices = remember(scanVersion, connected) { UsbAdbTransport.discover(usbManager) }
     val hostText = if (hostSupported) "هذا الهاتف يعلن دعم USB Host (OTG)." else "النظام لا يعلن دعم USB Host على هذا الهاتف."
     SectionTitle("إنقاذ الهاتف ذو الشاشة المكسورة")
     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text("تشخيص USB حقيقي", color = Mint, fontWeight = FontWeight.Bold)
+            Text("تشخيص USB وADB", color = Mint, fontWeight = FontWeight.Bold)
             Text(hostText, color = Color.White)
-            Text(if (connected.isEmpty()) "لم يرصد أندرويد أي ملحق USB في وضع المضيف الآن." else "رصد أندرويد ${connected.size} جهاز USB متصل.", color = if (connected.isEmpty()) Color(0xFFFFC36B) else Mint, fontWeight = FontWeight.SemiBold)
+            Text(if (connected.isEmpty()) "لا توجد أجهزة USB ظاهرة حاليًا." else "رصد أندرويد ${connected.size} جهاز USB.", color = if (connected.isEmpty()) Color(0xFFFFC36B) else Mint)
+            Text("واجهات ADB المكتشفة: ${adbDevices.size}", color = Muted)
             Button(onClick = { scanVersion++ }, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.Refresh, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("إعادة فحص USB الآن")
+                Text("إعادة فحص USB")
             }
-            Text("الفحص يقرأ قدرات USB والأجهزة التي يعلنها نظام أندرويد فقط؛ لا يغيّر وضع USB ولا يتجاوز قفل أي هاتف.", color = Muted, style = MaterialTheme.typography.bodySmall)
-        }
-    }
-    SectionTitle("نتيجة اختبار الملحقات")
-    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            InfoRow(Icons.Default.Usb, "دعم USB Host", if (hostSupported) "مدعوم حسب النظام" else "غير معلن / غير مدعوم")
-            InfoRow(Icons.Default.Devices, "الأجهزة المكتشفة", connected.size.toString())
-            if (connected.isEmpty()) {
-                Text("لتأكيد عمل OTG عمليًا: استخدم محول OTG مناسبًا مع ماوس USB أو ذاكرة USB. عند نجاح الاتصال سيظهر الجهاز هنا. كابل Type-C إلى Type-C بين هاتفين لا يثبت وحده أن أحدهما يعمل كمضيف.", color = Muted)
-            } else {
-                connected.forEach { device ->
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(device.deviceName, color = Color.White, fontWeight = FontWeight.SemiBold)
-                        Text("Vendor ID: ${device.vendorId} • Product ID: ${device.productId} • Interfaces: ${device.interfaceCount}", color = Muted, style = MaterialTheme.typography.bodySmall)
-                        if (android.os.Build.VERSION.SDK_INT >= 21) {
-                            val maker = device.manufacturerName
-                            val product = device.productName
-                            if (!maker.isNullOrBlank() || !product.isNullOrBlank()) Text(listOfNotNull(maker, product).joinToString(" — "), color = Muted, style = MaterialTheme.typography.bodySmall)
+            Button(
+                onClick = {
+                    val device = adbDevices.firstOrNull()
+                    if (device == null) {
+                        adbStatus = "لم يتم العثور على واجهة ADB عبر USB. تأكد من كابل بيانات، وأن USB debugging مفعّل على الهاتف الآخر."
+                    } else if (usbManager.hasPermission(device)) {
+                        pendingDevice = device
+                        scope.launch {
+                            val client = DefaultAdbClient.factory(appContext).create()
+                            try {
+                                adbStatus = "جارٍ الاتصال عبر ADB..."
+                                val result = withContext(Dispatchers.IO) {
+                                    client.connectUsb(device)
+                                    client.shell("getprop ro.product.model").text().trim()
+                                }
+                                adbStatus = "اتصال ADB ناجح. الجهاز: ${result.ifBlank { "تم الاتصال دون اسم" }}"
+                            } catch (error: Throwable) {
+                                adbStatus = "فشل اتصال ADB: ${error.message ?: "خطأ غير معروف"}"
+                            } finally { client.close(); pendingDevice = null }
                         }
+                    } else {
+                        pendingDevice = device
+                        val permissionIntent = PendingIntent.getBroadcast(
+                            appContext, 701, Intent(permissionAction).setPackage(appContext.packageName),
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                        )
+                        adbStatus = "في انتظار موافقتك على إذن USB..."
+                        usbManager.requestPermission(device, permissionIntent)
                     }
-                    Divider(color = Muted.copy(alpha = 0.25f))
-                }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = hostSupported && pendingDevice == null
+            ) {
+                Icon(Icons.Default.PhoneAndroid, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("اختبار اتصال ADB الحقيقي")
             }
+            Text(adbStatus, color = Mint, style = MaterialTheme.typography.bodyMedium)
+            Text("الاختبار يطلب إذن USB ثم يحاول مصافحة ADB وقراءة طراز الهاتف. لن يتجاوز قفل الشاشة أو موافقة RSA.", color = Muted, style = MaterialTheme.typography.bodySmall)
         }
     }
-    SectionTitle("ما الذي يمكن فعله مع Oppo Reno2F؟")
-    GuideCard("الاختبار الحالي لا يثبت اتصال ADB", "اهتزاز Oppo مرة واحدة يعني أنه استشعر توصيل الكابل أو تغيّر الطاقة فقط. لا يثبت أن نقل البيانات أو ADB يعمل.")
-    GuideCard("لو USB Debugging مفعّل ومصرّح به سابقًا", "قد يمكن استخدام ADB عبر مضيف متوافق، لكن تطبيق DnyrLab الحالي لا ينفّذ جلسة ADB ولا يعرض شاشة Oppo.")
-    GuideCard("لو USB Debugging غير مفعّل أو لم تتم الموافقة", "لا يستطيع تطبيق عادي تفعيل ADB أو قبول رسالة RSA عن بُعد، ولا يمكنه تجاوز رمز القفل.")
-    GuideCard("أفضل اختبار عملي الآن", "وصّل ماوس USB إلى A17 عبر محول OTG. إذا ظهر في قائمة الأجهزة هنا، ثبتنا أن A17 يستطيع العمل كمضيف USB مع هذا الملحق. بعد ذلك نختبر Oppo بكابل بيانات مناسب مع مراعاة أن ظهور الجهاز وحده لا يضمن التحكم.")
-    GuideCard("حماية البيانات", "لا تعمل فورمات أو تفليش أو فتح bootloader. إذا كانت البيانات مهمة والشاشة سوداء تمامًا، إصلاح الشاشة مؤقتًا لدى فني موثوق مع طلب الحفاظ على اللوحة والبيانات هو المسار الأكثر أمانًا.")
+    SectionTitle("الأجهزة المتصلة")
+    if (connected.isEmpty()) {
+        GuideCard("لا يوجد جهاز USB مكتشف", "كابل Type-C إلى Type-C لا يضمن أن A17 يعمل كمضيف. جرّب محول OTG مع ماوس أو ذاكرة USB أولًا.")
+    } else {
+        connected.forEach { device ->
+            InfoRow(Icons.Default.Usb, device.deviceName, "Vendor ID: ${device.vendorId} • Product ID: ${device.productId} • Interfaces: ${device.interfaceCount}")
+        }
+    }
+    SectionTitle("مهم بخصوص Oppo Reno2F")
+    GuideCard("متى ينجح الاتصال؟", "يجب أن يدعم A17 وضع USB Host، وأن يظهر Oppo كواجهة ADB، وأن يكون USB debugging مفعّلًا. قد تظهر رسالة قبول RSA على شاشة Oppo؛ إذا كانت الشاشة سوداء ولا يمكن قبولها، قد يتعذر إكمال الاتصال.")
+    GuideCard("ما الذي يفعله هذا التحديث؟", "ينفّذ اتصال ADB فعليًا ويقرأ طراز الجهاز عند نجاح المصادقة. لا يعرض بث الشاشة أو تحكم Scrcpy كاملًا حتى الآن، ولن يدّعي نجاح التحكم لمجرد اكتشاف USB.")
+    GuideCard("حماية البيانات", "لا تعمل فورمات أو تفليش أو فتح bootloader. إذا كانت البيانات مهمة والشاشة سوداء تمامًا، إصلاح الشاشة مؤقتًا لدى فني موثوق مع طلب الحفاظ على البيانات هو المسار الأكثر أمانًا.")
 }
 
 @Composable
