@@ -127,6 +127,12 @@ private fun DnyrLabApp(context: Context) {
         )
     }
     var page by remember { mutableStateOf(0) }
+    var scanError by remember { mutableStateOf<String?>(null) }
+    val refreshReport: () -> Unit = {
+        runCatching { report(context) }
+            .onSuccess { data = it; scanError = null }
+            .onFailure { scanError = it.localizedMessage ?: "تعذر إكمال الفحص؛ جرّب مرة أخرى." }
+    }
     MaterialTheme(colorScheme = darkColorScheme(primary = Mint, background = Ink, surface = Panel, onSurface = Color.White)) {
         Scaffold(containerColor = Ink, bottomBar = {
             NavigationBar(containerColor = Panel, contentColor = Mint) {
@@ -138,11 +144,16 @@ private fun DnyrLabApp(context: Context) {
             }
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                DnyrLabBrandHeader(onRefresh = { data = report(context) })
+                DnyrLabBrandHeader(onRefresh = refreshReport)
+                scanError?.let { message ->
+                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF48252B)), shape = RoundedCornerShape(14.dp)) {
+                        Text("تعذر تحديث الفحص: $message", color = Color.White, modifier = Modifier.padding(14.dp))
+                    }
+                }
                 when (page) {
                     0 -> HomePage(data)
                     1 -> DiagnosticsPage(data)
-                    2 -> ToolsPage(context)
+                    2 -> ToolsPage(context, onRefresh = refreshReport, currentReport = data)
                     3 -> GuidePage()
                     else -> BrokenScreenPage(context)
                 }
@@ -192,7 +203,14 @@ private fun DiagnosticsPage(d: DeviceReport) {
 }
 
 @Composable
-private fun ToolsPage(context: Context) {
+private fun ToolsPage(context: Context, onRefresh: () -> Unit, currentReport: DeviceReport) {
+    SectionTitle("أدوات تعمل فعليًا")
+    ToolButton(Icons.Default.Refresh, "إعادة فحص الجهاز", "تحديث البطارية والذاكرة والتخزين والاتصال") { onRefresh() }
+    ToolButton(Icons.Default.Share, "مشاركة تقرير الجهاز", "إنشاء تقرير نصي وإرساله إلى تطبيق تختاره") { shareDeviceReport(context, currentReport) }
+    ToolButton(Icons.Default.Apps, "معلومات DnyrLab", "فتح صفحة التطبيق لإدارة الأذونات والتخزين") { launch(context, Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:" + context.packageName) }
+    ToolButton(Icons.Default.BatteryChargingFull, "استهلاك البطارية", "فتح شاشة استهلاك البطارية في أندرويد") { launch(context, "android.settings.BATTERY_USAGE_SETTINGS") }
+    ToolButton(Icons.Default.ManageSearch, "إدارة التطبيقات", "عرض التطبيقات المثبتة وإدارة ما تختاره يدويًا") { launch(context, Settings.ACTION_MANAGE_ALL_APPLICATIONS_SETTINGS) }
+    ToolButton(Icons.Default.Wifi, "فحص الاتصال", "فتح إعدادات الإنترنت والشبكات") { launch(context, Settings.ACTION_WIRELESS_SETTINGS) }
     SectionTitle("اختصارات إعدادات النظام")
     ToolButton(Icons.Default.Settings, "إعدادات الجهاز", "فتح إعدادات أندرويد") { launch(context, Settings.ACTION_SETTINGS) }
     ToolButton(Icons.Default.BatterySaver, "البطارية", "مراجعة استهلاك الطاقة") { launch(context, Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS).action ?: Settings.ACTION_SETTINGS) }
@@ -323,10 +341,38 @@ private fun SectionTitle(text: String) {
     Text(text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White)
 }
 
-private fun launch(context: Context, action: String) {
+private fun shareDeviceReport(context: Context, d: DeviceReport) {
+    val reportText = """
+        DnyrLab - تقرير الجهاز
+        الجهاز: ${d.manufacturer} ${d.model}
+        Android: ${d.android} (API ${d.sdk})
+        رقعة الأمان: ${d.securityPatch}
+        البطارية: ${d.battery} - ${d.batteryStatus}
+        حرارة البطارية: ${d.batteryTemp}
+        جهد البطارية: ${d.batteryVoltage}
+        التخزين: ${d.storageFree} متاح من ${d.storageTotal}
+        RAM: ${d.ramFree} متاح من ${d.ramTotal}
+        USB: ${d.usb}
+        الشبكة: ${d.network}
+    """.trimIndent()
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, "DnyrLab device report")
+        putExtra(Intent.EXTRA_TEXT, reportText)
+    }
+    context.startActivity(Intent.createChooser(intent, "مشاركة تقرير الجهاز").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+private fun launch(context: Context, action: String, data: String? = null) {
     try {
-        context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (data != null) intent.data = android.net.Uri.parse(data)
+        context.startActivity(intent)
     } catch (_: Exception) {
-        context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+            // This settings screen is not available on some Android builds.
+        }
     }
 }
