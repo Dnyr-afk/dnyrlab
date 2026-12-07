@@ -237,39 +237,53 @@ private fun GuidePage() {
 @Composable
 private fun BrokenScreenPage(context: Context) {
     val usbManager = context.getSystemService(Context.USB_SERVICE) as UsbManager
-    val connected = usbManager.deviceList.values.toList()
+    val hostSupported = remember { context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_USB_HOST) }
+    var scanVersion by remember { mutableIntStateOf(0) }
+    val connected = remember(scanVersion) { usbManager.deviceList.values.toList() }
+    val hostText = if (hostSupported) "هذا الهاتف يعلن دعم USB Host (OTG)." else "النظام لا يعلن دعم USB Host على هذا الهاتف."
     SectionTitle("إنقاذ الهاتف ذو الشاشة المكسورة")
     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
         Column(Modifier.fillMaxWidth().padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text("ابدأ بالأكثر أمانًا", color = Mint, fontWeight = FontWeight.Bold)
-            Text("هذه الأداة ترشدك وتفحص ملحقات USB المتصلة بهذا الهاتف. لا تستطيع وحدها فتح قفل الهاتف الآخر أو التحكم فيه عن بُعد.", color = Color.White)
-            Text("أولًا: لا تعمل إعادة ضبط مصنع، ولا تفليش، ولا تمسح بيانات الهاتف قبل محاولة النسخ الاحتياطي.", color = Color(0xFFFFC36B))
+            Text("تشخيص USB حقيقي", color = Mint, fontWeight = FontWeight.Bold)
+            Text(hostText, color = Color.White)
+            Text(if (connected.isEmpty()) "لم يرصد أندرويد أي ملحق USB في وضع المضيف الآن." else "رصد أندرويد ${connected.size} جهاز USB متصل.", color = if (connected.isEmpty()) Color(0xFFFFC36B) else Mint, fontWeight = FontWeight.SemiBold)
+            Button(onClick = { scanVersion++ }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Refresh, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("إعادة فحص USB الآن")
+            }
+            Text("الفحص يقرأ قدرات USB والأجهزة التي يعلنها نظام أندرويد فقط؛ لا يغيّر وضع USB ولا يتجاوز قفل أي هاتف.", color = Muted, style = MaterialTheme.typography.bodySmall)
         }
     }
-    SectionTitle("1. هل الهاتف المكسور يعمل؟")
-    GuideCard("الشاشة سوداء والهاتف يهتز أو يرن", "اشحنه 20–30 دقيقة، واتصل به من هاتف آخر. إذا كان يعمل، جرّب ماوس USB عبر محول OTG مناسب للهاتف المكسور نفسه. قد تحتاج شاشة خارجية فقط إذا كان طراز الهاتف يدعم إخراج الفيديو عبر USB-C؛ كثير من الهواتف لا تدعم ذلك.")
-    GuideCard("الصورة ظاهرة لكن اللمس لا يعمل", "وصّل ماوس USB بمحول OTG بالهاتف المكسور، وليس بهذا الهاتف. استخدم المؤشر لإدخال رمز القفل بنفسك ثم انسخ ملفاتك إلى سحابة أو كمبيوتر موثوق.")
-    GuideCard("اللمس يعمل لكن الشاشة لا تعرض صورة", "لا تدخل رمز القفل عشوائيًا. قد تنجح شاشة خارجية أو إصلاح مؤقت للشاشة حسب طراز الهاتف ودعمه. USB debugging لا يمكن تفعيله من التطبيق إذا لم يكن مفعّلًا ومصرحًا به من قبل.")
-    SectionTitle("2. فحص USB على هذا الهاتف")
+    SectionTitle("نتيجة اختبار الملحقات")
     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(if (connected.isEmpty()) "لم يتم اكتشاف ملحق USB حاليًا" else "تم اكتشاف " + connected.size + " جهاز USB", color = Mint, fontWeight = FontWeight.Bold)
+        Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            InfoRow(Icons.Default.Usb, "دعم USB Host", if (hostSupported) "مدعوم حسب النظام" else "غير معلن / غير مدعوم")
+            InfoRow(Icons.Default.Devices, "الأجهزة المكتشفة", connected.size.toString())
             if (connected.isEmpty()) {
-                Text("وصّل ماوس أو كيبورد أو ملحق USB عبر محول OTG بهذا الهاتف ثم أعد فتح الصفحة. كابل USB-C إلى USB-C وحده لا يضمن أن أحد الهاتفين سيعمل كمضيف USB.", color = Muted)
+                Text("لتأكيد عمل OTG عمليًا: استخدم محول OTG مناسبًا مع ماوس USB أو ذاكرة USB. عند نجاح الاتصال سيظهر الجهاز هنا. كابل Type-C إلى Type-C بين هاتفين لا يثبت وحده أن أحدهما يعمل كمضيف.", color = Muted)
             } else {
                 connected.forEach { device ->
-                    Text("USB " + device.deviceName + " • Vendor " + device.vendorId + " • Product " + device.productId, color = Muted)
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(device.deviceName, color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Vendor ID: ${device.vendorId} • Product ID: ${device.productId} • Interfaces: ${device.interfaceCount}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        if (android.os.Build.VERSION.SDK_INT >= 21) {
+                            val maker = device.manufacturerName
+                            val product = device.productName
+                            if (!maker.isNullOrBlank() || !product.isNullOrBlank()) Text(listOfNotNull(maker, product).joinToString(" — "), color = Muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Divider(color = Muted.copy(alpha = 0.25f))
                 }
             }
         }
     }
-    SectionTitle("3. أدوات الاسترداد المسموح بها")
-    ToolButton(Icons.Default.DeveloperMode, "خيارات المطور", "تحقق من إعدادات USB debugging إذا كان الهاتف قابلًا للاستخدام") { launch(context, Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) }
-    ToolButton(Icons.Default.Accessibility, "إعدادات إمكانية الوصول", "مفيدة فقط إذا أمكن رؤية الشاشة والتفاعل معها") { launch(context, Settings.ACTION_ACCESSIBILITY_SETTINGS) }
-    ToolButton(Icons.Default.Settings, "إعدادات النظام", "راجع خيارات الاتصال والعرض المدعومة في الهاتف") { launch(context, Settings.ACTION_SETTINGS) }
-    GuideCard("مهم بخصوص ADB", "يمكن استخدام ADB فقط إذا كان تصحيح USB مفعّلًا مسبقًا وتم قبول مفتاح الكمبيوتر على الهاتف. هذا التطبيق لا يتجاوز القفل ولا ينشئ موافقة ADB نيابةً عنك.")
-    GuideCard("مهم بخصوص التوصيل بين هاتفين", "غالبًا ستحتاج محول OTG مناسبًا موصولًا بالهاتف المكسور لتوصيل الماوس. توصيل الهاتفين بكابل Type-C إلى Type-C قد لا يتيح التحكم، وقد يشحن أحدهما الآخر فقط. لا توصل شاحنًا ومحولًا غير معروفين معًا.")
-    GuideCard("لو البيانات مهمة جدًا", "إذا الهاتف لا يعرض صورة ولا يستجيب للمس ولا يوجد ADB مفعّل مسبقًا، فالخيار الآمن هو إصلاح الشاشة مؤقتًا لدى فني موثوق مع طلب عدم عمل فورمات أو تغيير اللوحة الأم.")
+    SectionTitle("ما الذي يمكن فعله مع Oppo Reno2F؟")
+    GuideCard("الاختبار الحالي لا يثبت اتصال ADB", "اهتزاز Oppo مرة واحدة يعني أنه استشعر توصيل الكابل أو تغيّر الطاقة فقط. لا يثبت أن نقل البيانات أو ADB يعمل.")
+    GuideCard("لو USB Debugging مفعّل ومصرّح به سابقًا", "قد يمكن استخدام ADB عبر مضيف متوافق، لكن تطبيق DnyrLab الحالي لا ينفّذ جلسة ADB ولا يعرض شاشة Oppo.")
+    GuideCard("لو USB Debugging غير مفعّل أو لم تتم الموافقة", "لا يستطيع تطبيق عادي تفعيل ADB أو قبول رسالة RSA عن بُعد، ولا يمكنه تجاوز رمز القفل.")
+    GuideCard("أفضل اختبار عملي الآن", "وصّل ماوس USB إلى A17 عبر محول OTG. إذا ظهر في قائمة الأجهزة هنا، ثبتنا أن A17 يستطيع العمل كمضيف USB مع هذا الملحق. بعد ذلك نختبر Oppo بكابل بيانات مناسب مع مراعاة أن ظهور الجهاز وحده لا يضمن التحكم.")
+    GuideCard("حماية البيانات", "لا تعمل فورمات أو تفليش أو فتح bootloader. إذا كانت البيانات مهمة والشاشة سوداء تمامًا، إصلاح الشاشة مؤقتًا لدى فني موثوق مع طلب الحفاظ على اللوحة والبيانات هو المسار الأكثر أمانًا.")
 }
 
 @Composable
