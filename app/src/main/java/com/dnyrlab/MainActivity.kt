@@ -113,13 +113,7 @@ private fun DnyrLabApp(context: Context) {
             }
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column {
-                        Text("DnyrLab", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black, color = Mint)
-                        Text("مختبر الهاتف • أدوات محلية دون حساب", color = Muted, style = MaterialTheme.typography.bodySmall)
-                    }
-                    IconButton(onClick = { data = report(context) }) { Icon(Icons.Default.Refresh, "تحديث", tint = Mint) }
-                }
+                DnyrLabBrandHeader(onRefresh = { data = report(context) })
                 when (page) {
                     0 -> HomePage(data)
                     1 -> DiagnosticsPage(data)
