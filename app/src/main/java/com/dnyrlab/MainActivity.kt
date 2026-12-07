@@ -8,12 +8,10 @@ import android.hardware.usb.UsbDevice
 import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbManager
-import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
-import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.provider.Settings
@@ -28,12 +26,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ernest.ascrcpy.adb.DefaultAdbClient
 import ernest.ascrcpy.adb.transport.UsbAdbTransport
+import ernest.ascrcpy.adb.crypto.FileAdbKeyProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -269,7 +267,7 @@ private fun BrokenScreenPage(context: Context) {
                 }
                 scope.launch {
                     adbStatus = "تم منح إذن USB. جارٍ بدء مصافحة ADB..."
-                    val client = DefaultAdbClient.factory(appContext).create()
+                    val client = DefaultAdbClient(FileAdbKeyProvider.create(appContext), usbManager = usbManager)
                     try {
                         val result = withContext(Dispatchers.IO) {
                             client.connectUsb(device)
